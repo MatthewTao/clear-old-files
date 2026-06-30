@@ -35,6 +35,146 @@ def get_conn():
     return conn
 
 
+# ---------------------------------------------------------------------------
+# Wizard helpers
+# ---------------------------------------------------------------------------
+
+
+def _ask(prompt, default=None):
+    """Prompt the user for a non-empty string; re-prompt until one is given.
+    If *default* is provided, an empty reply accepts the default."""
+    while True:
+        suffix = f" [{default}]" if default is not None else ""
+        reply = input(f"{prompt}{suffix}: ").strip()
+        if reply:
+            return reply
+        if default is not None:
+            return default
+        print("  (value required, please try again)")
+
+
+def _ask_int(prompt, default=None):
+    """Prompt for a positive integer; loop until a valid one is entered."""
+    while True:
+        suffix = f" [{default}]" if default is not None else ""
+        raw = input(f"{prompt}{suffix}: ").strip()
+        if not raw and default is not None:
+            return default
+        try:
+            value = int(raw)
+            if value > 0:
+                return value
+            print("  (must be a positive integer)")
+        except ValueError:
+            print("  (please enter a whole number)")
+
+
+def _ask_yes_no(prompt, default=True):
+    """Prompt for y/n; returns True for yes, False for no."""
+    hint = "Y/n" if default else "y/N"
+    while True:
+        raw = input(f"{prompt} [{hint}]: ").strip().lower()
+        if not raw:
+            return default
+        if raw in ("y", "yes"):
+            return True
+        if raw in ("n", "no"):
+            return False
+        print("  (please enter y or n)")
+
+
+# ---------------------------------------------------------------------------
+# Per-action wizard steps
+# ---------------------------------------------------------------------------
+
+
+def _wizard_add():
+    print("\n--- Add / update a folder ---")
+    path = _ask("Folder path")
+    days = _ask_int("Delete files not modified in the last N days", default=30)
+    recursive = _ask_yes_no("Recurse into subdirectories?", default=True)
+    ns = argparse.Namespace(path=path, days=days, recursive=recursive)
+    try:
+        cmd_add(ns)
+    except SystemExit:
+        pass
+
+
+def _wizard_remove():
+    print("\n--- Remove a folder ---")
+    # Show configured folders first so the user knows what exists.
+    cmd_list(argparse.Namespace())
+    path = _ask("Folder path to remove")
+    ns = argparse.Namespace(path=path)
+    try:
+        cmd_remove(ns)
+    except SystemExit:
+        pass
+
+
+def _wizard_list():
+    print("\n--- Configured folders ---")
+    cmd_list(argparse.Namespace())
+
+
+def _wizard_run():
+    print("\n--- Run cleanup ---")
+    dry_run = _ask_yes_no("Dry run only? (no files will be deleted)", default=True)
+    ns = argparse.Namespace(dry_run=dry_run)
+    try:
+        cmd_run(ns)
+    except SystemExit:
+        pass
+
+
+def _wizard_log():
+    print("\n--- Deletion log ---")
+    limit = _ask_int("How many recent entries to show", default=50)
+    ns = argparse.Namespace(limit=limit)
+    try:
+        cmd_log(ns)
+    except SystemExit:
+        pass
+
+
+# ---------------------------------------------------------------------------
+# Wizard main loop
+# ---------------------------------------------------------------------------
+
+_MENU = [
+    ("Add / update a folder", _wizard_add),
+    ("Remove a folder", _wizard_remove),
+    ("List folders", _wizard_list),
+    ("Run cleanup", _wizard_run),
+    ("View deletion log", _wizard_log),
+]
+
+
+def run_wizard():
+    print("clear-old-files — interactive wizard")
+    print("(Press Ctrl-C at any time to exit)\n")
+    while True:
+        print()
+        for i, (label, _) in enumerate(_MENU, start=1):
+            print(f"  {i}) {label}")
+        print(f"  {len(_MENU) + 1}) Exit")
+        raw = input("\nChoice: ").strip()
+        if not raw:
+            continue
+        try:
+            choice = int(raw)
+        except ValueError:
+            print("  (please enter a number from the menu)")
+            continue
+        if choice == len(_MENU) + 1:
+            print("Goodbye.")
+            break
+        if 1 <= choice <= len(_MENU):
+            _MENU[choice - 1][1]()
+        else:
+            print(f"  (please enter 1–{len(_MENU) + 1})")
+
+
 def cmd_add(args):
     path = str(Path(args.path).resolve())
     recursive = 0 if not args.recursive else 1
@@ -160,6 +300,13 @@ def cmd_log(args):
 
 
 def main():
+    if len(sys.argv) == 1:
+        try:
+            run_wizard()
+        except (KeyboardInterrupt, EOFError):
+            print("\nGoodbye.")
+        return
+
     parser = argparse.ArgumentParser(
         description="Delete files older than a configured age threshold."
     )
